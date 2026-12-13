@@ -1,5 +1,6 @@
 import { BODY_EDGE, routedGates, type Pt } from '../../data/gateGeometry'
-import { pinInfo, pinXY, type ICDef } from '../../data/ics'
+import { icHalfLength, pinInfo, pinXY, type ICDef } from '../../data/ics'
+import { SEGMENTS, SEG_BARS } from '../../data/sevenSeg'
 import type { Level } from '../../data/types'
 
 export const svgLevel = (l: Level | null) => (l === 1 ? '#2bff88' : l === 0 ? '#4a6785' : l === 'Z' ? '#868b95' : '#b8c4d4')
@@ -17,12 +18,19 @@ export function ICDiagram({ def, pins, gateOut, className }: {
     fill: 'none', stroke: svgLevel(l), strokeWidth: 0.05, strokeDasharray: l === 'Z' ? '0.1 0.07' : undefined,
     style: l === 1 ? { filter: 'drop-shadow(0 0 0.08px #2bff88)' } : undefined,
   })
-  const W = 3.62, H = BODY_EDGE - 0.05
+  const W = icHalfLength(def), H = BODY_EDGE - 0.05
+  const dec = def.decoder
   return (
-    <svg viewBox="-4 -2.35 8 4.7" className={className} role="img" aria-label={`${def.part} pinout`}>
+    <svg viewBox={`${-W - 0.4} -2.35 ${2 * W + 0.8} 4.7`} className={className} role="img" aria-label={`${def.part} pinout`}>
       <path d={`M${-W} 0.28V${H}H${W}V${-H}H${-W}V-0.28A0.28 0.28 0 0 1 ${-W} 0.28`} fill="#0b1a2c" stroke="#7fb2e8" strokeWidth="0.04" strokeDasharray="0.18 0.1" />
-      <circle cx={-3.3} cy={0.72} r={0.1} fill="#7fb2e8" />
-      <text x={0.1} y={0.08} fontSize={0.24} fill="#9fc6f2" textAnchor="middle">{def.part} {def.gateType}</text>
+      <circle cx={-W + 0.32} cy={0.72} r={0.1} fill="#7fb2e8" />
+      <text x={dec ? -0.6 : 0.1} y={0.08} fontSize={0.24} fill="#9fc6f2" textAnchor="middle">{def.part} {dec ? 'BCD→7SEG' : def.gateType}</text>
+      {dec && SEGMENTS.map((seg, i) => {
+        const o = gateOut?.[i]
+        const on = o === undefined ? null : dec.activeLow ? o === 0 : o === 1
+        const b = SEG_BARS[seg]
+        return <rect key={seg} x={2 + b.x * 0.5 - b.w * 0.25} y={b.y * 0.4 - b.h * 0.21} width={b.w * 0.5} height={b.h * 0.42} fill={on ? '#ff5040' : on === false ? '#3a2424' : '#59606b'} />
+      })}
       {routedGates(def).map((g, i) => {
         const o = pins ? (gateOut?.[i] ?? 'Z') : null
         return (

@@ -23,7 +23,7 @@ export class Builder {
   /** IC with pin 1 in column `col` */
   ic(part: string, col: number) {
     if (!ICS[part]) throw new Error(`no IC ${part}`)
-    return this.place('ic', colX(col) + 3, 0, { part })
+    return this.place('ic', colX(col) + (ICS[part].pinCount / 2 - 1) / 2, 0, { part })
   }
   /** hole (or off-board terminal) of a component pin */
   pin(c: Comp, pin: string | number): string {
@@ -45,11 +45,13 @@ export class Builder {
     const m = /^((?:\d\.)?(?:tp|tn|bp|bn))@/.exec(ref)
     return m ? HOLES_BY_STRIP.get(m[1])![0].z : (HOLE_BY_ID.get(ref)?.z ?? 0)
   }
-  wire(a: string, b: string, color = 'auto') {
-    const from = this.free(a, this.refZ(b))
+  /** `exact` uses the given holes instead of any free hole on the same strip */
+  wire(a: string, b: string, color = 'auto', exact = false) {
+    const pick = (r: string, z: number) => (exact && HOLE_BY_ID.has(r) ? r : this.free(r, z))
+    const from = pick(a, this.refZ(b))
     const w = { id: `w${++this.n}`, from, to: from, color, bends: [] }
     this.c.wires.push(w) // reserves `from` while the other end is chosen
-    w.to = this.free(b, this.refZ(a))
+    w.to = pick(b, this.refZ(a))
     return w
   }
   /** bench supply on the left, feeding all four rails */

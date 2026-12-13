@@ -6,6 +6,9 @@
  * Chip coordinates: x runs along the body (pin 1 at -3 … pin 7 at +3),
  * y points from the pin 1–7 side (negative) to the pin 8–14 side (positive).
  */
+import { DECODER_DIGITS, SEGMENTS } from './sevenSeg'
+import type { Level } from './types'
+
 export type GateType = 'NOT' | 'AND' | 'OR' | 'NAND' | 'NOR' | 'XOR' | 'XNOR'
 
 export interface GateDef {
@@ -17,14 +20,28 @@ export interface GateDef {
   face: 1 | -1
 }
 
+/** BCD to 7-segment decoder: pins of each input and output */
+export interface DecoderDef {
+  /** A (1s), B (2s), C (4s), D (8s) */
+  inputs: [number, number, number, number]
+  lt: number
+  bi: number
+  rbi: number
+  outputs: Record<(typeof SEGMENTS)[number], number>
+  /** 7447: a lit segment pulls its pin low (open collector); 7448: drives it high */
+  activeLow: boolean
+}
+
 export interface ICDef {
   part: string
   name: string
-  gateType: GateType
-  pinCount: 14
+  /** gate chips only */
+  gateType?: GateType
+  pinCount: 14 | 16
   vcc: number
   gnd: number
   gates: GateDef[]
+  decoder?: DecoderDef
 }
 
 /** shorthand for a table row: input pins, output pin, symbol position, direction */
@@ -39,6 +56,12 @@ const standardQuad = (): GateDef[] => [
 ]
 const chip = (part: string, name: string, gateType: GateType, gates: GateDef[]): ICDef =>
   ({ part, name, gateType, pinCount: 14, vcc: 14, gnd: 7, gates })
+
+/** 7447 / 7448 share one pinout: 1 B, 2 C, 3 LT, 4 BI/RBO, 5 RBI, 6 D, 7 A, 8 GND, 9 e, 10 d, 11 c, 12 b, 13 a, 14 g, 15 f, 16 VCC */
+const decoder = (part: string, name: string, activeLow: boolean): ICDef => ({
+  part, name, pinCount: 16, vcc: 16, gnd: 8, gates: [],
+  decoder: { inputs: [7, 1, 2, 6], lt: 3, bi: 4, rbi: 5, outputs: { a: 13, b: 12, c: 11, d: 10, e: 9, f: 15, g: 14 }, activeLow },
+})
 
 export const ICS: Record<string, ICDef> = Object.fromEntries(
   [
@@ -58,6 +81,8 @@ export const ICS: Record<string, ICDef> = Object.fromEntries(
       g([1, 2], 3, -1.8, -Y), g([5, 6], 4, 0.8, -Y, -1),
       g([8, 9], 10, 1.8, Y, -1), g([12, 13], 11, -0.8, Y),
     ]),
+    decoder('7447', 'BCD to 7-seg (common anode)', true),
+    decoder('7448', 'BCD to 7-seg (common cathode)', false),
   ].map((d) => [d.part, d]),
 )
 
@@ -67,12 +92,67 @@ export function pinXY(def: ICDef, pin: number): [number, number] {
   return pin <= half ? [pin - (half + 1) / 2, -1.5] : [def.pinCount - pin - (half - 1) / 2, 1.5]
 }
 
+/** half the body length, for drawing and routing */
+export const icHalfLength = (def: ICDef) => def.pinCount / 4 + 0.12
+
+/**
+ * One output of a chip and the logic behind it: a gate, or one segment of a decoder.
+ * The simulator and the problem checker see every chip as a list of these.
+ */
+export interface Unit {
+  inputs: number[]
+  output: number
+  /** inputs that must be driven for the output to be known */
+  required: number[]
+  evaluate: (levels: Level[]) => Level
+}
+const units = new Map<string, Unit[]>()
+export function unitsOf(def: ICDef): Unit[] {
+  let u = units.get(def.part)
+  if (u) return u
+  const d = def.decoder
+  if (!d) {
+    // gate chips are evaluated by the simulator with evalGate(def.gateType)
+    u = def.gates.map((g) => ({ inputs: g.inputs, output: g.output, required: g.inputs, evaluate: () => 'Z' as Level }))
+  } else {
+    u = SEGMENTS.map((seg) => ({
+      inputs: [...d.inputs, d.lt, d.bi, d.rbi], output: d.outputs[seg], required: d.inputs,
+      evaluate: (lv: Level[]) => {
+        // the control pins have internal pull-ups, so an open pin reads as 1
+        const [lt, bi, rbi] = lv.slice(4).map((x) => (x === 0 ? 0 : 1))
+        let lit: Level
+        if (!bi) lit = 0
+        else if (!lt) lit = 1
+        else if (lv.slice(0, 4).includes('Z')) lit = 'Z'
+        else {
+          const value = lv.slice(0, 4).reduce<number>((a, x, i) => a + (x as number) * 2 ** i, 0)
+          lit = !rbi && value === 0 ? 0 : DECODER_DIGITS[value].includes(seg) ? 1 : 0
+        }
+        // open collector: an unlit 7447 segment simply lets go of the pin
+        return d.activeLow ? (lit === 1 ? 0 : 'Z') : lit
+      },
+    }))
+  }
+  units.set(def.part, u)
+  return u
+}
+
 const INPUT_NAMES = ['A', 'B', 'C', 'D']
 export interface PinInfo { role: 'vcc' | 'gnd' | 'in' | 'out' | 'nc'; label: string; gate: number }
 
 export function pinInfo(def: ICDef, pin: number): PinInfo {
   if (pin === def.vcc) return { role: 'vcc', label: 'VCC', gate: -1 }
   if (pin === def.gnd) return { role: 'gnd', label: 'GND', gate: -1 }
+  const d = def.decoder
+  if (d) {
+    const i = d.inputs.indexOf(pin)
+    if (i >= 0) return { role: 'in', label: 'ABCD'[i], gate: -1 }
+    if (pin === d.lt) return { role: 'in', label: 'LT', gate: -1 }
+    if (pin === d.bi) return { role: 'in', label: 'BI/RBO', gate: -1 }
+    if (pin === d.rbi) return { role: 'in', label: 'RBI', gate: -1 }
+    const seg = SEGMENTS.find((s) => d.outputs[s] === pin)
+    if (seg) return { role: 'out', label: seg, gate: SEGMENTS.indexOf(seg) }
+  }
   for (let i = 0; i < def.gates.length; i++) {
     const gate = def.gates[i]
     if (gate.output === pin) return { role: 'out', label: `${i + 1}X`, gate: i }

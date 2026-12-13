@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { LED_COLORS, LED_MAX_MA, RESISTOR_PRESETS, TYPES, compTitle, formatOhms } from '../../data/components'
-import { ICS } from '../../data/ics'
+import { ICS, unitsOf } from '../../data/ics'
 import type { Comp, Wire } from '../../data/types'
 import { fmtMA, fmtV } from '../../simulation/simulate'
 import { truthTable } from '../../simulation/logic'
 import { useStore } from '../../store/useStore'
 import { problemCenter } from '../../simulation/diagnose'
+import { DECODER_DIGITS, SEGMENTS, SEG_BARS, readDigit } from '../../data/sevenSeg'
 import { useDiagnosis } from '../../store/problems'
 import { ICDiagram } from './ICDiagram'
 import { Swatches } from './Palette'
@@ -49,14 +50,53 @@ const Stat = ({ k, v, c = 'text-slate-200' }: { k: string; v: string; c?: string
   <div className="flex justify-between text-xs"><span className="text-slate-400">{k}</span><span className={`font-mono ${c}`}>{v}</span></div>
 )
 
+function Digit({ lit, size = 14 }: { lit: string; size?: number }) {
+  return (
+    <svg viewBox="-0.7 -1.25 1.6 2.5" width={size * 0.65} height={size} aria-label={lit ? `segments ${lit}` : 'blank'}>
+      {SEGMENTS.map((s) => { const b = SEG_BARS[s]; return <rect key={s} x={b.x - b.w / 2} y={b.y - b.h / 2} width={b.w} height={b.h} rx={0.05} fill={lit.includes(s) ? '#ff5040' : '#2a2f38'} /> })}
+    </svg>
+  )
+}
+
+function DecoderTable({ comp }: { comp: Comp }) {
+  const def = ICS[comp.props.part!]
+  const d = def.decoder!
+  const st = useStore((s) => s.sim?.comps[comp.id])
+  const lv = d.inputs.map((p) => st?.pins[String(p)]?.level)
+  const value = st?.powered && lv.every((x) => x === 0 || x === 1) ? lv.reduce<number>((a, x, i) => a + (x as number) * 2 ** i, 0) : -1
+  return (
+    <div>
+      <h4 className="mb-1 text-[11px] font-semibold text-slate-400">{def.part} decode table ({d.activeLow ? 'outputs pull low: common-anode display' : 'outputs drive high: common-cathode display'})</h4>
+      <table className="w-full text-center font-mono text-xs" data-testid="truth-table">
+        <thead><tr className="text-slate-400"><th className="font-normal">D C B A</th><th className="font-normal">value</th><th className="font-normal">shows</th><th className="font-normal">segments</th></tr></thead>
+        <tbody>
+          {DECODER_DIGITS.map((lit, v) => (
+            <tr key={v} data-active={v === value} className={v === value ? 'bg-emerald-500/25 text-emerald-200' : 'text-slate-300'}>
+              <td>{[3, 2, 1, 0].map((b) => (v >> b) & 1).join(' ')}</td><td>{v}</td><td><Digit lit={lit} /></td><td className="text-[10px]">{lit || '(blank)'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-1 text-[11px] text-slate-500">LT (pin {d.lt}) at 0 lights every segment, BI (pin {d.bi}) at 0 blanks the display, RBI (pin {d.rbi}) at 0 blanks a zero. Open control pins read as 1.</p>
+      {st && value < 0 && <p className="mt-1 text-[11px] text-amber-300">{st.powered ? 'A BCD input is floating, so no row is active.' : 'Chip is not powered.'}</p>}
+    </div>
+  )
+}
+
 function TruthTable({ comp }: { comp: Comp }) {
+  const def = ICS[comp.props.part!]
+  if (def.decoder) return <DecoderTable comp={comp} />
+  return <GateTable comp={comp} />
+}
+
+function GateTable({ comp }: { comp: Comp }) {
   const def = ICS[comp.props.part!]
   const st = useStore((s) => s.sim?.comps[comp.id])
   const [g, setG] = useState(0)
   useEffect(() => setG(0), [comp.id, def.part])
   const gate = def.gates[Math.min(g, def.gates.length - 1)]
   const lv = gate.inputs.map((p) => st?.pins[String(p)]?.level)
-  const rows = truthTable(def.gateType)
+  const rows = truthTable(def.gateType!)
   const powered = st?.powered
   const active = powered ? rows.findIndex((r) => r.inputs.every((v, i) => v === lv[i])) : -1
   return (
@@ -64,7 +104,7 @@ function TruthTable({ comp }: { comp: Comp }) {
       <div className="mb-1 flex items-center justify-between">
         <h4 className="text-[11px] font-semibold text-slate-400">{def.gateType} truth table</h4>
         <div className="flex gap-0.5" role="tablist" aria-label="Gate">
-          {def.gates.map((_, i) => (
+          {unitsOf(def).map((_, i) => (
             <button key={i} role="tab" aria-selected={i === g} onClick={() => setG(i)} className={`h-5 w-5 rounded text-[10px] ${i === g ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-400'}`}>{i + 1}</button>
           ))}
         </div>
@@ -153,6 +193,30 @@ function CompProps({ comp }: { comp: Comp }) {
           )}
         </>
       )}
+      {comp.type === 'seg7' && (
+        <>
+          <Row label="Type">
+            <select className="field w-36" value={p.common} disabled={s.running} onChange={(e) => up({ common: e.target.value as 'cathode' | 'anode' })}>
+              <option value="cathode">Common cathode</option><option value="anode">Common anode</option>
+            </select>
+          </Row>
+          <div className="flex flex-wrap gap-1">
+            {Object.entries(LED_COLORS).map(([n, c]) => (
+              <button key={n} title={n} aria-label={`${n} segments`} aria-pressed={p.color === n} onClick={() => up({ color: n, vf: c.vf })} style={{ background: c.hex }} className={`h-6 w-6 rounded-full border-2 ${p.color === n ? 'border-white' : 'border-slate-700'}`} />
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-500">{p.common === 'anode' ? 'Pin 3 or 8 goes to +. A segment lights when its pin is pulled low, as a 7447 does.' : 'Pin 3 or 8 goes to −. A segment lights when its pin is driven high, as a 7448 does.'} Put a resistor (about 330 Ω) on each segment pin.</p>
+          {st?.segments && (
+            <div className="flex items-center gap-3 rounded-md bg-slate-950/60 p-2">
+              <Digit lit={Object.entries(st.segments).filter(([k, i]) => k !== 'dp' && i > 1e-4).map(([k]) => k).join('')} size={36} />
+              <div className="text-xs text-slate-300">
+                Shows <span className="font-mono text-emerald-300">{readDigit(Object.entries(st.segments).filter(([, i]) => i > 1e-4).map(([k]) => k)).trim() || 'nothing'}</span>
+                <div className="text-[11px] text-slate-500">Total {fmtMA(st.current ?? 0)}</div>
+              </div>
+            </div>
+          )}
+        </>
+      )}
       {(comp.type === 'toggle' || comp.type === 'input') && <Switch label={p.on ? 'Set to 1' : 'Set to 0'} on={!!p.on} set={() => s.toggleInput(comp.id)} />}
       {comp.type === 'dip4' && p.switches!.map((_, i) => <Switch key={i} label={p.names?.[i] ?? `Switch ${i + 1}`} on={!!p.switches?.[i]} set={() => s.toggleInput(comp.id, i)} />)}
       {comp.type === 'button' && <p className="text-[11px] text-slate-500">Press and hold it on the board while the simulation runs.</p>}
@@ -164,7 +228,7 @@ function CompProps({ comp }: { comp: Comp }) {
             </select>
           </Row>
           <Switch label="Show internals on this chip" on={p.internals ?? s.settings.internals} set={(v) => up({ internals: v })} />
-          <ICDiagram def={ICS[p.part!]} pins={st?.pins} gateOut={s.sim ? ICS[p.part!].gates.map((_, i) => s.sim!.gateOut[`${comp.id}:${i}`]) : undefined} className="w-full rounded-md bg-slate-950/60" />
+          <ICDiagram def={ICS[p.part!]} pins={st?.pins} gateOut={s.sim ? unitsOf(ICS[p.part!]).map((_, i) => s.sim!.gateOut[`${comp.id}:${i}`]) : undefined} className="w-full rounded-md bg-slate-950/60" />
           <TruthTable comp={comp} />
         </>
       )}

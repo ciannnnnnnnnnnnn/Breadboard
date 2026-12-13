@@ -11,8 +11,10 @@ describe('schematic layout', () => {
     }
     const rank = (k: string) => Math.max(...s.elems.filter((e) => e.kind === k).map((e) => e.rank))
     if (s.elems.some((e) => e.kind === 'toggle')) expect(rank('toggle')).toBeLessThan(rank('gate'))
-    expect(rank('gate')).toBeLessThan(rank('resistor'))
-    expect(rank('resistor')).toBeLessThan(rank('led'))
+    if (s.elems.some((e) => e.kind === 'led')) {
+      expect(rank('gate')).toBeLessThan(rank('resistor'))
+      expect(rank('resistor')).toBeLessThan(rank('led'))
+    } else expect(rank('decoder')).toBeLessThan(rank('seg7'))
   })
   it('draws the same nets whichever way a switch is thrown', () => {
     const c = EXAMPLES[0].build()

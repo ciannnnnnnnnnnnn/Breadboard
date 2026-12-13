@@ -1,15 +1,16 @@
 /** Turns the netlist into a left-to-right schematic: ranks, stacked columns, trunk routing. */
 import { gateSymbol } from '../../data/gateGeometry'
 import { compTitle } from '../../data/components'
-import { ICS, type GateType } from '../../data/ics'
+import { ICS, pinInfo, type GateType } from '../../data/ics'
+import { SEG7_PINS, SEGMENTS } from '../../data/sevenSeg'
 import type { Circuit, Comp } from '../../data/types'
 import { buildNetlist, pinNet, powerNets } from '../../simulation/netlist'
 
-export interface Port { pin: string; strip: string; net: number; side: 'l' | 'r'; dx: number; dy: number }
+export interface Port { out?: boolean; pin: string; strip: string; net: number; side: 'l' | 'r'; dx: number; dy: number }
 export interface Elem {
   key: string
   comp: Comp
-  kind: 'gate' | 'toggle' | 'contact' | 'input' | 'resistor' | 'led' | 'probe' | 'supply'
+  kind: 'gate' | 'decoder' | 'seg7' | 'toggle' | 'contact' | 'input' | 'resistor' | 'led' | 'probe' | 'supply'
   gate?: GateType
   gateIndex?: number
   /** contact index for DIP switches */
@@ -71,9 +72,31 @@ export function layoutSchematic(circuit: Circuit): Schematic {
         add({ key: c.id, comp: c, kind: c.type, label, w, h: 26, ports: [port(c, a, 'l', 0, 13), port(c, b, 'r', w, 13)] })
         break
       }
+      case 'seg7': {
+        const segs = [...SEGMENTS, 'dp'] as const
+        add({
+          key: c.id, comp: c, kind: 'seg7', label, w: 54, h: segs.length * 12 + 4,
+          ports: [...segs.map((s, i) => port(c, SEG7_PINS[s], 'l', 0, 8 + i * 12)), port(c, '3', 'r', 54, (segs.length * 12 + 4) / 2)],
+        })
+        break
+      }
       case 'ic': {
         const def = ICS[c.props.part!]
-        const sym = gateSymbol(def.gateType)
+        if (def.decoder) {
+          const d = def.decoder
+          const ins = [...d.inputs, d.lt, d.bi, d.rbi]
+          const outs = SEGMENTS.map((s) => d.outputs[s])
+          const h = Math.max(ins.length, outs.length) * 12 + 8
+          add({
+            key: c.id, comp: c, kind: 'decoder', label: `${c.props.label?.split(' ')[0] ?? def.part}`, w: 70, h,
+            ports: [
+              ...ins.map((p, i) => port(c, String(p), 'l', 0, 10 + i * 12)),
+              ...outs.map((p, i) => ({ ...port(c, String(p), 'r', 70, 10 + i * 12), out: true })),
+            ],
+          })
+          break
+        }
+        const sym = gateSymbol(def.gateType!)
         def.gates.forEach((g, i) => {
           const nets = [...g.inputs, g.output].map((p) => pinNet(nl, c.id, String(p)))
           if (!nets.some((n) => uses.get(n)! > 1 || isPower(n))) return
@@ -81,7 +104,7 @@ export function layoutSchematic(circuit: Circuit): Schematic {
             key: `${c.id}:${i}`, comp: c, kind: 'gate', gate: def.gateType, gateIndex: i, label: `${c.props.label?.split(' ')[0] ?? def.part} · ${i + 1}`, w: 70, h: 44,
             ports: [
               ...g.inputs.map((p, k) => port(c, String(p), 'l', 0, 22 - sym.inputs[k][1] * GATE_SCALE)),
-              port(c, String(g.output), 'r', 70, 22),
+              { ...port(c, String(g.output), 'r', 70, 22), out: true },
             ],
           })
         })
@@ -96,16 +119,16 @@ export function layoutSchematic(circuit: Circuit): Schematic {
     e.rank = 0
     e.ports.forEach((p) => setNet(p.net, 0))
   }
-  const gates = elems.filter((e) => e.kind === 'gate')
-  const driver = new Map(gates.map((g) => [g.ports[g.ports.length - 1].net, g]))
+  const gates = elems.filter((e) => e.kind === 'gate' || e.kind === 'decoder')
+  const driver = new Map(gates.flatMap((g) => g.ports.filter((p) => p.out).map((p) => [p.net, g] as const)))
   gates.forEach((g) => { g.rank = 1 })
   for (let i = 0; i < Math.min(12, gates.length); i++)
     for (const g of gates)
-      for (const p of g.ports.slice(0, -1)) {
+      for (const p of g.ports.filter((q) => !q.out)) {
         const d = driver.get(p.net)
         if (d && d !== g) g.rank = Math.min(12, Math.max(g.rank, d.rank + 1))
       }
-  gates.forEach((g) => setNet(g.ports[g.ports.length - 1].net, g.rank))
+  gates.forEach((g) => g.ports.filter((p) => p.out).forEach((p) => setNet(p.net, g.rank)))
   const passive = new Set(elems.filter((e) => e.rank < 0))
   while (passive.size) {
     // nearest to an already ranked net first; leftovers hang off the power rails

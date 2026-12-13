@@ -72,3 +72,11 @@ and sent only to that service. Never commit a key or build one into the site. Co
 Wires are routed automatically in straight, right-angled runs that go around part bodies and never share a lane.
 Left-right and front-back runs lie at two heights, so wires that must cross do not touch. Turn **Tidy Wires** off for
 loose jumper arcs. Code: `src/routing/router.ts`.
+
+## 7-segment displays
+
+**7-Segment (CC)** and **(CA)** are single-digit displays with the common 10-pin pinout (1 e, 2 d, 3 COM, 4 c, 5 DP,
+6 b, 7 a, 8 COM, 9 f, 10 g). Each segment is simulated as its own LED, so each needs its own resistor. The **7447**
+(pulls segments low, for common anode) and **7448** (drives them high, for common cathode) decode BCD, including
+lamp test, blanking and ripple blanking. Open control pins read as 1. **Examples → Two-digit 7-segment display**
+shows two digits with 7447s.

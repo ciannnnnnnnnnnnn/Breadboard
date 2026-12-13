@@ -90,8 +90,8 @@ describe('examples', () => {
     const c = EXAMPLES.find((e) => e.id === 'all7')!.build()
     for (const a of [0, 1] as const) for (const q of [0, 1] as const) {
       const s = setSwitch(setSwitch(c, 'Switch A', !!a), 'Switch B', !!q)
-      for (const d of Object.values(ICS))
-        expect(`${d.part}:${ledOn(s, `${d.part} X`)}`).toBe(`${d.part}:${evalGate(d.gateType, d.gateType === 'NOT' ? [a] : [a, q])}`)
+      for (const d of Object.values(ICS).filter((x) => x.gateType))
+        expect(`${d.part}:${ledOn(s, `${d.part} X`)}`).toBe(`${d.part}:${evalGate(d.gateType!, d.gateType === 'NOT' ? [a] : [a, q])}`)
     }
   })
 })
@@ -103,7 +103,7 @@ describe('all gates from NAND', () => {
     expect([...parts]).toEqual(['7400'])
     for (const a of [0, 1] as const) for (const q of [0, 1] as const) {
       const s: Circuit = { ...c, components: c.components.map((x) => (x.type === 'dip4' ? { ...x, props: { ...x.props, switches: x.props.switches!.map((_, i) => !!(i === 0 ? a : i === 1 && q)) } } : x)) }
-      for (const d of Object.values(ICS)) expect(`${d.gateType}:${ledOn(s, 'L_' + d.gateType)}`).toBe(`${d.gateType}:${evalGate(d.gateType, d.gateType === 'NOT' ? [a] : [a, q])}`)
+      for (const d of Object.values(ICS).filter((x) => x.gateType)) expect(`${d.gateType}:${ledOn(s, 'L_' + d.gateType)}`).toBe(`${d.gateType}:${evalGate(d.gateType!, d.gateType === 'NOT' ? [a] : [a, q])}`)
     }
   })
 })

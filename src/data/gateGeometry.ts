@@ -67,7 +67,7 @@ export interface RoutedGate {
 
 /** Places a gate in the chip and routes its internal traces to the real pins. */
 export function routeGate(def: ICDef, gate: GateDef): RoutedGate {
-  const sym = gateSymbol(def.gateType)
+  const sym = gateSymbol(def.gateType!)
   const [cx, cy] = gate.at
   const f = gate.face
   const place = ([x, y]: Pt): Pt => [cx + f * x, cy + y]

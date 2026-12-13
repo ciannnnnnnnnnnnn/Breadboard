@@ -1,9 +1,57 @@
 import { textToDesign } from '../manual/expr'
 import { synthesize } from '../manual/synthesize'
 import { Builder } from './builder'
+import { COLS, colX } from './breadboard'
+import { SEG7_PINS, SEGMENTS } from './sevenSeg'
 import type { Circuit } from './types'
 
 export interface Example { id: string; name: string; description: string; build: () => Circuit }
+
+/** Two DIP switches set two BCD digits; two 7447 decoders drive two common-anode displays on a second board. */
+function twoDigit(): Circuit {
+  const b = new Builder()
+  b.c.boards = 2
+  // switches: 4 per DIP, MSB on the left, 10 kΩ pull-downs
+  const digits: { name: string; col: number; names: string[] }[] = [
+    { name: 'Tens', col: 1, names: ['T8', 'T4', 'T2', 'T1'] },
+    { name: 'Ones', col: 13, names: ['U8', 'U4', 'U2', 'U1'] },
+  ]
+  const bit = new Map<string, string>()
+  for (const d of digits) {
+    const dip = b.place('dip4', colX(d.col) + 1, 0, { names: d.names, label: d.name })
+    d.names.forEach((n, k) => {
+      b.at('resistor', `j${d.col + k}`, { ohms: 10000, span: 3 }, 1)
+      b.wire(b.pin(dip, `${k + 1}a`), `tp@${d.col + k}`, 'red')
+      bit.set(n, b.pin(dip, `${k + 1}b`))
+    })
+  }
+  // two 7447 decoders
+  const decoders = [{ col: 26, d: 'T', start: 1, seg: 26 }, { col: 40, d: 'U', start: 31, seg: 56 }]
+  for (const [k, dec] of decoders.entries()) {
+    const u = b.ic('7447', dec.col)
+    b.c.components[b.c.components.length - 1].props.label = `U${k + 1} 7447 ${k ? 'ones' : 'tens'}`
+    // resistors and the display first, so the wires only use holes that are left
+    SEGMENTS.forEach((_, i) => b.at('resistor', `2.b${dec.start + 3 * i}`, { ohms: 330, span: 2 }))
+    const disp = b.place('seg7', colX(dec.seg), 24.5, { common: 'anode', label: k ? 'Ones' : 'Tens' })
+    b.wire(b.pin(disp, '3').replace('h', 'j'), `2.bp@${dec.seg}`, 'red', true)
+    b.powerIC(u)
+    ;['A', 'B', 'C', 'D'].forEach((_, i) => b.wire(bit.get(`${dec.d}${2 ** i}`)!, b.pin(u, [7, 1, 2, 6][i]), ['white', 'yellow', 'orange', 'blue'][i]))
+    for (const p of [3, 4, 5]) b.wire(b.pin(u, p), `bp@${26 + 14 * k + p - 1}`, 'red') // LT, BI, RBI held high
+    SEGMENTS.forEach((s, i) => {
+      const c = dec.start + 3 * i
+      b.wire(b.pin(u, { a: 13, b: 12, c: 11, d: 10, e: 9, f: 15, g: 14 }[s]), `2.a${c}`, 'green')
+      const pin = b.pin(disp, SEG7_PINS[s])
+      b.wire(`2.a${c + 2}`, pin.replace(/^2.d/, '2.b').replace(/^2.h/, '2.j'), 'yellow', true)
+    })
+  }
+  // supply last, so its wires take what is left of the rails
+  b.power()
+  b.wire(`bp@${COLS - 2}`, `2.tp@${COLS - 2}`, 'red')
+  b.wire(`bn@${COLS - 1}`, `2.tn@${COLS - 1}`, 'black')
+  b.wire(`2.tp@${COLS}`, `2.bp@${COLS}`, 'red')
+  b.wire(`2.tn@${COLS - 4}`, `2.bn@${COLS - 4}`, 'black')
+  return b.c
+}
 
 export const EXAMPLES: Example[] = [
   {
@@ -84,6 +132,10 @@ export const EXAMPLES: Example[] = [
       })
       return b.c
     },
+  },
+  {
+    id: 'seg2', name: 'Two-digit 7-segment display', description: 'Set the tens and ones digits in BCD on the two DIP switches (left = 8, right = 1)',
+    build: twoDigit,
   },
   {
     id: 'nand7', name: 'All 7 gates from NAND only', description: 'Every gate built from 7400 chips. Set A and B on the DIP switch',

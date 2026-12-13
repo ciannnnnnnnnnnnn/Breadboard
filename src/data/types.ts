@@ -2,7 +2,7 @@
 export type Level = 0 | 1 | 'Z'
 export type CompType =
   | 'supply' | 'battery' | 'gnd' | 'toggle' | 'button' | 'dip4' | 'input'
-  | 'led' | 'probe' | 'resistor' | 'ic'
+  | 'led' | 'probe' | 'resistor' | 'ic' | 'seg7'
 
 export interface CompProps {
   volts?: number
@@ -18,6 +18,8 @@ export interface CompProps {
   /** per-chip override of the global "Show IC Internals" switch */
   internals?: boolean
   label?: string
+  /** 7-segment display: which side the LEDs share */
+  common?: 'cathode' | 'anode'
 }
 export interface Comp { id: string; type: CompType; x: number; z: number; rot: number; props: CompProps }
 /** A wire end is a breadboard hole id ("a12") or an off-board terminal ("@id.pin"). */

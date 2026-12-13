@@ -1,6 +1,7 @@
 /** Component catalogue: palette entries, default properties and pin footprints. */
 import { BOARD, BOARD_PITCH, HOLE_BY_ID, holeAt } from './breadboard'
-import { ICS, pinXY, pinInfo } from './ics'
+import { ICS, icHalfLength, pinXY, pinInfo } from './ics'
+import { SEG7_COMMON, SEG7_PINS, SEGMENTS, type Seg } from './sevenSeg'
 import type { Circuit, Comp, CompProps, CompType } from './types'
 
 export const LED_MAX_MA = 20
@@ -94,8 +95,26 @@ export const TYPES: Record<CompType, TypeDef> = {
         return { name: String(i + 1), dx: x, dz: -y }
       })
     },
-    size: () => ({ cx: 0, cz: 0, w: 7.6, d: 3.4, h: 1.4 }),
+    size: (p) => ({ cx: 0, cz: 0, w: icHalfLength(ICS[p.part!]) * 2 + 0.36, d: 3.4, h: 1.4 }),
   },
+  seg7: {
+    name: '7-Segment Display', defaults: { common: 'cathode', color: 'red', vf: 2 }, rotStep: 2,
+    // pins 1-5 along the bottom, 6-10 back along the top, 0.6" apart
+    pins: () => Array.from({ length: 10 }, (_, i) => ({ name: String(i + 1), dx: i < 5 ? i - 2 : 7 - i, dz: i < 5 ? 3 : -3 })),
+    size: () => ({ cx: 0, cz: 0, w: 4.9, d: 7.6, h: 1.6 }),
+  },
+}
+
+/** every LED inside a part: an LED, or the eight segments of a display */
+export interface LedUnit { key: string; seg?: Seg; a: string; k: string; vf: number }
+export function ledsOf(c: Comp): LedUnit[] {
+  const vf = c.props.vf ?? 2
+  if (c.type === 'led') return [{ key: c.id, a: 'A', k: 'K', vf }]
+  if (c.type !== 'seg7') return []
+  return ([...SEGMENTS, 'dp'] as Seg[]).map((seg) => {
+    const pin = SEG7_PINS[seg]
+    return c.props.common === 'anode' ? { key: `${c.id}:${seg}`, seg, a: SEG7_COMMON[0], k: pin, vf } : { key: `${c.id}:${seg}`, seg, a: pin, k: SEG7_COMMON[0], vf }
+  })
 }
 
 /** rotate an offset by rot × 90° (clockwise seen from above: +x → +z) */
@@ -173,6 +192,10 @@ export function placementError(c: Comp, circuit: Circuit): string | null {
     const rows = new Set(pinsOf(c).map((p) => HOLE_BY_ID.get(p.hole!)!.row))
     if (!rows.has('e') || !rows.has('f')) return 'ICs must straddle the centre channel'
   }
+  if (c.type === 'seg7') {
+    const rows = pinsOf(c).map((p) => HOLE_BY_ID.get(p.hole!)!.row)
+    if (rows.some((r) => r.length > 1) || !rows.some((r) => r <= 'e') || !rows.some((r) => r >= 'f')) return 'A display must straddle the centre channel, with no pins on the rails'
+  }
   return null
 }
 
@@ -181,6 +204,7 @@ export function contacts(c: Comp): [string, string][] {
   switch (c.type) {
     case 'toggle': return [['COM', c.props.on ? 'B' : 'A']]
     case 'button': return [['1a', '1b'], ['2a', '2b'], ...(c.props.on ? [['1a', '2a'] as [string, string]] : [])]
+    case 'seg7': return [[SEG7_COMMON[0], SEG7_COMMON[1]]]
     case 'dip4': return (c.props.switches ?? []).flatMap((s, i) => (s ? [[`${i + 1}a`, `${i + 1}b`] as [string, string]] : []))
     default: return []
   }
@@ -191,6 +215,11 @@ export function pinDescription(c: Comp, pin: string): string {
     const i = pinInfo(ICS[c.props.part!], Number(pin))
     const role = { vcc: 'power +5 V', gnd: 'ground', in: 'input', out: 'output', nc: 'not connected' }[i.role]
     return `Pin ${pin} · ${i.label} · ${role}`
+  }
+  if (c.type === 'seg7') {
+    if (SEG7_COMMON.includes(pin)) return `Pin ${pin} · common ${c.props.common} (connect to ${c.props.common === 'anode' ? '+' : '−'})`
+    const seg = (Object.keys(SEG7_PINS) as Seg[]).find((s) => SEG7_PINS[s] === pin)!
+    return `Pin ${pin} · segment ${seg === 'dp' ? 'DP (decimal point)' : seg}`
   }
   const names: Record<string, string> = {
     A: c.type === 'led' ? 'Anode (+)' : 'Throw A (selected at 0)', K: 'Cathode (−)', COM: 'Common', B: 'Throw B (selected at 1)',
@@ -203,6 +232,7 @@ export function compTitle(c: Comp): string {
   if (c.props.label) return c.props.label
   if (c.type === 'ic') return `${c.props.part} ${ICS[c.props.part!].name}`
   if (c.type === 'resistor') return `${formatOhms(c.props.ohms!)} Resistor`
+  if (c.type === 'seg7') return `7-Segment (common ${c.props.common})`
   if (c.type === 'led') return `${c.props.color![0].toUpperCase()}${c.props.color!.slice(1)} LED`
   return TYPES[c.type].name
 }
@@ -226,6 +256,8 @@ export const PALETTE: PaletteItem[] = [
   item('Inputs', 'input', 'Click to drive 0 / 1'),
   ...Object.keys(LED_COLORS).map((c) => item('Outputs', 'led', `Vf ${LED_COLORS[c].vf} V · max 20 mA`, { color: c, vf: LED_COLORS[c].vf }, `LED ${c}`)),
   item('Outputs', 'probe', 'Shows 0 / 1 / Z'),
+  item('Outputs', 'seg7', 'Common cathode · pair with 7448', { common: 'cathode' }, '7-Segment (CC)'),
+  item('Outputs', 'seg7', 'Common anode · pair with 7447', { common: 'anode' }, '7-Segment (CA)'),
   ...RESISTOR_PRESETS.map((r) => item('Passive', 'resistor', 'Value editable', { ohms: r }, `Resistor ${formatOhms(r)}`)),
-  ...Object.values(ICS).map((d) => item('Logic ICs', 'ic', `${d.gates.length} × ${d.gateType} · DIP-14`, { part: d.part }, `${d.part} ${d.name}`)),
+  ...Object.values(ICS).map((d) => item('Logic ICs', 'ic', d.decoder ? `BCD → 7-segment · DIP-16` : `${d.gates.length} × ${d.gateType} · DIP-14`, { part: d.part }, `${d.part} ${d.name}`)),
 ]

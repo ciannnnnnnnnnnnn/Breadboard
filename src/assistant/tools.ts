@@ -4,6 +4,7 @@ import { HOLE_BY_ID } from '../data/breadboard'
 import { LED_COLORS, TYPES, compTitle, formatOhms, holeExists, occupiedHoles, pinsOf, placementError, stripOfEnd } from '../data/components'
 import { ICS, pinInfo } from '../data/ics'
 import type { Circuit, Comp, CompProps, CompType } from '../data/types'
+import { readDigit } from '../data/sevenSeg'
 import { textToDesign } from '../manual/expr'
 import { synthesize } from '../manual/synthesize'
 import { diagnose, problemCenter } from '../simulation/diagnose'
@@ -70,7 +71,8 @@ const withSwitch = (c: Circuit, s: { id: string; index?: number }, on: boolean):
 const readings = (c: Circuit, prev = {}) => {
   const { result, burned } = simulateWithBurn(c, prev, {})
   const list = c.components.flatMap((x) =>
-    x.type === 'led' ? [`${compTitle(x)} (${x.id}): ${burned[x.id] !== undefined ? 'BURNED' : result.comps[x.id].current! > 1e-4 ? 'on' : 'off'}`]
+    x.type === 'seg7' ? [`${compTitle(x)} (${x.id}): shows "${readDigit(Object.entries(result.comps[x.id].segments ?? {}).filter(([, i]) => i > 1e-4).map(([k]) => k)).trim() || 'nothing'}"`]
+    : x.type === 'led' ? [`${compTitle(x)} (${x.id}): ${burned[x.id] !== undefined ? 'BURNED' : result.comps[x.id].current! > 1e-4 ? 'on' : 'off'}`]
     : x.type === 'probe' ? [`${compTitle(x)} (${x.id}): ${result.comps[x.id].pins.IN.level}`] : [])
   return { result, burned, text: list.join('; ') || 'no LEDs or probes' }
 }
@@ -95,6 +97,7 @@ export function describeCircuit(): string {
       c.type === 'ic' && `${p.part} ${st.powered ? 'powered' : 'NOT POWERED'}`,
       c.type === 'dip4' && p.switches!.map((v, i) => `${p.names?.[i] ?? i + 1}=${v ? 1 : 0}`).join(' '),
       ['toggle', 'input', 'button'].includes(c.type) && `set to ${p.on ? 1 : 0}`,
+      c.type === 'seg7' && `showing "${readDigit(Object.entries(st.segments ?? {}).filter(([, i]) => i > 1e-4).map(([k]) => k)).trim() || 'nothing'}" (lit: ${Object.entries(st.segments ?? {}).filter(([, i]) => i > 1e-4).map(([k]) => k).join('') || 'none'})`,
     ].filter(Boolean).join(' ')
     const pins = pinsOf(c).map((q) => {
       const n = st.pins[q.name]
@@ -111,7 +114,7 @@ export function describeCircuit(): string {
   return out.join('\n')
 }
 
-const ADDABLE: CompType[] = ['toggle', 'button', 'dip4', 'input', 'led', 'probe', 'resistor', 'ic', 'gnd']
+const ADDABLE: CompType[] = ['toggle', 'button', 'dip4', 'input', 'led', 'probe', 'resistor', 'ic', 'gnd', 'seg7']
 
 export const TOOLS: Record<string, ToolDef> = {
   inspect_circuit: {
@@ -198,7 +201,7 @@ export const TOOLS: Record<string, ToolDef> = {
     },
   },
   add_part: {
-    description: 'Place a part. `hole` is where its first pin goes; for an IC it is the hole of pin 1, which must be in row f (pin 14 lands in row e above it). Resistors and LEDs lie along the row unless rotated; rotation 1 points them toward the bottom rail.',
+    description: 'Place a part. `hole` is where its first pin goes; for a 7-segment display (seg7, common cathode) pin 1 must be in row h and its pins 6-10 land in row d; for an IC it is the hole of pin 1, which must be in row f (pin 14 lands in row e above it). Resistors and LEDs lie along the row unless rotated; rotation 1 points them toward the bottom rail.',
     properties: {
       type: { type: 'string', enum: ADDABLE }, hole: { type: 'string' }, rotation: { type: 'integer', description: '0 to 3 quarter turns clockwise' },
       part: { type: 'string', enum: Object.keys(ICS), description: 'IC only' }, ohms: { type: 'number', description: 'resistor only' },

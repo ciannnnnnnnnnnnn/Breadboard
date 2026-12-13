@@ -3,8 +3,8 @@
  * currents, levels and warnings. Gate inputs read real node voltages, so
  * pull-up / pull-down resistors behave as they would on the bench.
  */
-import { compTitle, IC_MAX_MA, LED_MAX_MA } from '../data/components'
-import { ICS } from '../data/ics'
+import { compTitle, IC_MAX_MA, LED_MAX_MA, ledsOf } from '../data/components'
+import { ICS, unitsOf } from '../data/ics'
 import type { Circuit, Comp, Level } from '../data/types'
 import { currentWithoutResistor, solveDC, solveLinear, type DCProblem, type DCSolution } from './dc'
 import { evalGate } from './logic'
@@ -19,6 +19,8 @@ export interface CompState {
   powered?: boolean
   current?: number
   resistor?: ResistorState
+  /** 7-segment: current through each segment (A) */
+  segments?: Record<string, number>
   warn?: string
 }
 export interface WireState { level: Level; v: number | null; current: number; dir: 1 | -1 }
@@ -55,7 +57,7 @@ export function simulate(circuit: Circuit, prev: Record<string, Level> = {}, bur
   const inputs = byType('input')
   const ics = byType('ic')
   const resistors = byType('resistor')
-  const leds = byType('led')
+  const leds = circuit.components.flatMap((c) => ledsOf(c).map((u) => ({ c, u })))
 
   // ── fixed supply voltages, propagated from the ground reference ──
   const supplyV = new Map<number, number>()
@@ -78,18 +80,20 @@ export function simulate(circuit: Circuit, prev: Record<string, Level> = {}, bur
   }
 
   // ── gates ──
-  interface G { key: string; ic: Comp; g: number; inNets: number[]; outNet: number; outPin: string }
-  const gates: G[] = ics.flatMap((ic) =>
-    ICS[ic.props.part!].gates.map((gd, g) => ({
-      key: gateKey(ic.id, g), ic, g, outPin: String(gd.output),
-      inNets: gd.inputs.map((p) => net(ic, String(p))), outNet: net(ic, String(gd.output)),
-    })),
-  )
+  interface G { key: string; ic: Comp; g: number; inNets: number[]; outNet: number; outPin: string; evaluate: (lv: Level[]) => Level }
+  const gates: G[] = ics.flatMap((ic) => {
+    const def = ICS[ic.props.part!]
+    return unitsOf(def).map((u, g) => ({
+      key: gateKey(ic.id, g), ic, g, outPin: String(u.output),
+      inNets: u.inputs.map((p) => net(ic, String(p))), outNet: net(ic, String(u.output)),
+      evaluate: def.decoder ? u.evaluate : (lv: Level[]) => evalGate(def.gateType!, lv),
+    }))
+  })
   const out: Record<string, Level> = {}
   for (const g of gates) out[g.key] = prev[g.key] ?? 'Z'
   const locked = new Set<string>()
 
-  const ledBranches = leds.map((l) => ({ a: net(l, 'A'), b: net(l, 'K'), vf: l.props.vf ?? 2, open: burned[l.id] !== undefined }))
+  const ledBranches = leds.map(({ c, u }) => ({ a: net(c, u.a), b: net(c, u.k), vf: u.vf, open: burned[u.key] !== undefined }))
   const rBranches = resistors.map((r) => ({ a: net(r, '1'), b: net(r, '2'), r: Math.max(r.props.ohms ?? 330, 0.01) }))
   const problem = (fixed: Map<number, number>): DCProblem => ({ nodes: nl.nets.length, fixed, resistors: rBranches, leds: ledBranches })
 
@@ -131,7 +135,7 @@ export function simulate(circuit: Circuit, prev: Record<string, Level> = {}, bur
     sol = solveDC(problem(f))
   }
   const desired = (g: G): Level =>
-    locked.has(g.key) || !powered(g.ic) ? 'Z' : evalGate(ICS[g.ic.props.part!].gateType, g.inNets.map((n) => inputLevel(g.ic, n)))
+    locked.has(g.key) || !powered(g.ic) ? 'Z' : g.evaluate(g.inNets.map((n) => inputLevel(g.ic, n)))
 
   // ── event loop: update one gate at a time until nothing wants to change ──
   let steps = 0
@@ -243,13 +247,16 @@ export function simulate(circuit: Circuit, prev: Record<string, Level> = {}, bur
     }
   })
   const overLeds: SimResult['overLeds'] = []
-  leds.forEach((c, k) => {
+  leds.forEach(({ c, u }, k) => {
     const i = sol.ledI[k]
-    addI(strip(c, 'A'), -i); addI(strip(c, 'K'), i)
-    comps[c.id].current = i
-    if (burned[c.id] !== undefined)
-      warn(`burn:${c.id}`, 'error', `${compTitle(c)} burned out: ${fmtMA(burned[c.id])} exceeds ${LED_MAX_MA} mA. Add a larger series resistor`, c.id)
-    else if (i * 1000 > LED_MAX_MA + 0.01) overLeds.push({ id: c.id, current: i })
+    addI(strip(c, u.a), -i); addI(strip(c, u.k), i)
+    const st = comps[c.id]
+    st.current = (st.current ?? 0) + i
+    if (u.seg) st.segments = { ...st.segments, [u.seg]: i }
+    const what = u.seg ? `${compTitle(c)} segment ${u.seg}` : compTitle(c)
+    if (burned[u.key] !== undefined)
+      warn(`burn:${u.key}`, 'error', `${what} burned out: ${fmtMA(burned[u.key])} exceeds ${LED_MAX_MA} mA. Add a larger series resistor`, c.id)
+    else if (i * 1000 > LED_MAX_MA + 0.01) overLeds.push({ id: u.key, current: i })
   })
 
   const netSum = (n: number) => nl.nets[n].reduce((s, st) => s + (inj.get(st) ?? 0), 0)

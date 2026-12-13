@@ -9,8 +9,10 @@ function Icon({ item }: { item: PaletteItem }) {
   const p = item.props
   const svg = (c: React.ReactNode) => <svg viewBox="0 0 32 32" className="h-8 w-8 shrink-0">{c}</svg>
   switch (item.type) {
+    case 'seg7': return svg(<><rect x="7" y="2" width="18" height="28" rx="2" fill="#d9d9d6" /><rect x="9" y="4" width="14" height="24" fill="#121214" /><text x="16" y="24" fontSize="20" fontFamily="monospace" fill="#ff5040" textAnchor="middle">8</text></>)
     case 'ic': {
-      const s = gateSymbol(ICS[p.part!].gateType)
+      if (ICS[p.part!].decoder) return svg(<><rect x="3" y="8" width="26" height="16" rx="2" fill="#1b1c1f" stroke="#7fb2e8" /><text x="16" y="19" fontSize="7" fill="#ff5040" textAnchor="middle">7SEG</text></>)
+      const s = gateSymbol(ICS[p.part!].gateType!)
       const d = (pts: [number, number][]) => 'M' + pts.map(([x, y]) => `${14 + x * 28} ${16 - y * 28}`).join('L')
       return svg(
         <g fill="none" stroke="#7fb2e8" strokeWidth="1.4">

@@ -9,11 +9,13 @@ import { PROBLEM_COLOR, useProblemSeverity } from '../../store/problems'
 import { IC, WarningIcon } from './parts/IC'
 import { Button, Dip, Input, Led, Probe, Resistor, Toggle } from './parts/Parts'
 import { Battery, Gnd, Supply } from './parts/Power'
+import { Seg7 } from './parts/Seg7'
+import { ICS, icHalfLength } from '../../data/ics'
 import { boardPoint, drag } from './shared'
 
 const MODELS: Record<Comp['type'], (p: { comp: Comp }) => React.ReactNode> = {
   supply: Supply, battery: Battery, gnd: Gnd, toggle: Toggle, button: Button, dip4: Dip,
-  input: Input, led: Led, probe: Probe, resistor: Resistor, ic: IC,
+  input: Input, led: Led, probe: Probe, resistor: Resistor, ic: IC, seg7: Seg7,
 }
 
 function Outline({ comp, color, opacity }: { comp: Comp; color: string; opacity: number }) {
@@ -127,7 +129,7 @@ function Part({ comp }: { comp: Comp }) {
       <Model comp={comp} />
       {comp.type === 'ic' && (
         <mesh position={[0, 0.72, 0]}>
-          <boxGeometry args={[7.24, 0.86, 2.5]} /><meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          <boxGeometry args={[icHalfLength(ICS[comp.props.part!]) * 2, 0.86, 2.5]} /><meshBasicMaterial transparent opacity={0} depthWrite={false} />
         </mesh>
       )}
       {(comp.type === 'led' || comp.type === 'resistor') && (

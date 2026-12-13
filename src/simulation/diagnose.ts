@@ -2,8 +2,8 @@
  * Turns a simulation result into problems a learner can act on: what is wrong,
  * why it matters, how to fix it, and exactly which parts / pins / wires to highlight.
  */
-import { compTitle, formatOhms, LED_MAX_MA, TYPES } from '../data/components'
-import { ICS, pinInfo } from '../data/ics'
+import { compTitle, formatOhms, LED_MAX_MA, TYPES, ledsOf } from '../data/components'
+import { ICS, pinInfo, unitsOf } from '../data/ics'
 import type { Circuit, Comp } from '../data/types'
 import { pinNet, powerNets, type Edge } from './netlist'
 import type { Severity, SimResult } from './simulate'
@@ -141,8 +141,9 @@ export function diagnose(circuit: Circuit, sim: SimResult, burned: Record<string
       }
       case 'osc': {
         const c = comp(id), def = ICS[c.props.part!]
-        const loop = def.gates.map((g) => g.output).filter((p) => sim.gateOut[`${id}:${def.gates.findIndex((g) => g.output === p)}`] === 'Z' && !alone(c, String(p)))
-        const fed = def.gates.flatMap((g) => [...g.inputs, g.output]).filter((p) => loop.some((o) => net(c, String(o)) === net(c, String(p))))
+        const us = unitsOf(def)
+        const loop = us.map((g) => g.output).filter((p) => sim.gateOut[`${id}:${us.findIndex((g) => g.output === p)}`] === 'Z' && !alone(c, String(p)))
+        const fed = us.flatMap((g) => [...g.inputs, g.output]).filter((p) => loop.some((o) => net(c, String(o)) === net(c, String(p))))
         const nets = new Set(loop.map((p) => net(c, String(p))))
         add({
           ...base, comps: [id], pins: fed.map((p) => ({ compId: id, pin: String(p) })),
@@ -154,15 +155,16 @@ export function diagnose(circuit: Circuit, sim: SimResult, burned: Record<string
       }
       case 'burn': {
         const c = comp(id)
-        const R = recommendedResistor(volts, c.props.vf ?? 2)
-        const series = circuit.components.filter((r) => r.type === 'resistor' && ['1', '2'].some((p) => [net(c, 'A'), net(c, 'K')].includes(net(r, p)) && !vcc.has(net(r, p)) && !gnd.has(net(r, p))))
+        const u = ledsOf(c).find((q) => q.key === (pin ? `${id}:${pin}` : id)) ?? ledsOf(c)[0]
+        const R = recommendedResistor(volts, u.vf)
+        const series = circuit.components.filter((r) => r.type === 'resistor' && ['1', '2'].some((p) => [net(c, u.a), net(c, u.k)].includes(net(r, p)) && !vcc.has(net(r, p)) && !gnd.has(net(r, p))))
         add({
           ...base, title: w.msg, comps: [id, ...series.map((r) => r.id)],
           why: series.length
             ? `The series resistance is too small, so more than ${LED_MAX_MA} mA flowed. I = (V − Vf) ÷ R: with ${volts} V and Vf = ${c.props.vf} V you need at least ${Math.ceil((volts - c.props.vf!) / (LED_MAX_MA / 1000))} Ω.`
-            : 'An LED does not limit its own current. Without a series resistor the current rises until the LED is destroyed.',
+            : c.type === 'seg7' ? 'Each segment is an LED, and an LED does not limit its own current. Without a resistor on each segment the current rises until the segment is destroyed.' : 'An LED does not limit its own current. Without a series resistor the current rises until the LED is destroyed.',
           fix: [
-            series.length ? `Change ${compTitle(series[0])} to ${formatOhms(R)} or more.` : `Put a ${formatOhms(R)} resistor in series with the LED, on either leg.`,
+            series.length ? `Change ${compTitle(series[0])} to ${formatOhms(R)} or more.` : c.type === 'seg7' ? `Put a ${formatOhms(R)} resistor between each segment pin and whatever drives it. Do not use one resistor on the common pin: the brightness would change with the number of segments lit.` : `Put a ${formatOhms(R)} resistor in series with the LED, on either leg.`,
             'Stop and restart the simulation to replace the burned LED.',
           ],
         })
@@ -218,17 +220,28 @@ export function diagnose(circuit: Circuit, sim: SimResult, burned: Record<string
         fix: ['Turn it around: select it and press R until the anode faces the positive side.', 'Or swap the wires on its two legs.'],
       })
     }
+    if (c.type === 'seg7') {
+      const com = net(c, '3')
+      const wrong = c.props.common === 'anode' ? gnd.has(com) : vcc.has(com)
+      if (wrong) add({
+        key: `common:${c.id}`, severity: 'warning', title: `${title}: the common pin is on the wrong rail`, comps: [c.id], pins: [{ compId: c.id, pin: '3' }, { compId: c.id, pin: '8' }],
+        why: c.props.common === 'anode' ? 'In a common-anode display every segment shares its + side. With the common pin on −, no segment can light.' : 'In a common-cathode display every segment shares its − side. With the common pin on +, no segment can light.',
+        fix: [c.props.common === 'anode' ? 'Wire pin 3 or pin 8 to the + (red) rail.' : 'Wire pin 3 or pin 8 to the − (blue) rail.', `Or, if this is really a common-${c.props.common === 'anode' ? 'cathode' : 'anode'} part, change its type in the properties panel.`],
+      })
+    }
     if (c.type === 'ic' && sim.comps[c.id].powered) {
       const def = ICS[c.props.part!]
-      def.gates.forEach((g, i) => {
+      const seen = new Set<string>()
+      unitsOf(def).forEach((g, i) => {
         const used = [...g.inputs, g.output].some((p) => !alone(c, String(p)) || vcc.has(net(c, String(p))) || gnd.has(net(c, String(p))))
         if (!used) return
         // unknowns coming from another gate are that gate's problem
-        const bad = g.inputs.filter((p) => sim.comps[c.id].pins[p].v === null && !outputsOn(net(c, String(p))).length)
-        if (!bad.length) return
+        const bad = g.required.filter((p) => sim.comps[c.id].pins[p].v === null && !outputsOn(net(c, String(p))).length)
+        if (!bad.length || seen.has(bad.join())) return
+        seen.add(bad.join()) // decoder outputs share inputs: report them once
         const viaSwitch = bad.some((p) => (pinsOn.get(net(c, String(p))) ?? []).some((q) => q.c.type === 'button' || q.c.type === 'dip4'))
         add({
-          key: `float:${c.id}:${i}`, severity: 'warning', title: `${title}: gate ${i + 1} input ${list(bad.map((p) => `pin ${p}`))} is floating`, comps: [c.id], pins: bad.map((p) => ({ compId: c.id, pin: String(p) })),
+          key: `float:${c.id}:${i}`, severity: 'warning', title: `${title}: ${def.decoder ? 'BCD' : `gate ${i + 1}`} input ${list(bad.map((p) => `pin ${p}`))} is floating`, comps: [c.id], pins: bad.map((p) => ({ compId: c.id, pin: String(p) })),
           why: viaSwitch
             ? 'While the switch is open nothing sets this input, so it is neither 0 nor 1 and the output cannot be trusted.'
             : 'Nothing drives this input to 0 or 1, so the gate output can be unknown.',

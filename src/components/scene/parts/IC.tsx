@@ -3,13 +3,13 @@ import { useFrame } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { BODY_EDGE, routedGates, type Pt } from '../../../data/gateGeometry'
-import { ICS, pinInfo, pinXY } from '../../../data/ics'
+import { ICS, icHalfLength, pinInfo, pinXY, type ICDef } from '../../../data/ics'
+import { SEGMENTS, SEG_BARS } from '../../../data/sevenSeg'
 import type { Comp, Level } from '../../../data/types'
 import { useStore } from '../../../store/useStore'
 import { LOW_LINE, Label, levelColor, pinHandlers } from '../shared'
 
 const TOP = 1.15
-const HALF_W = 3.62
 
 /** a trace or symbol outline on the chip's top face, coloured by logic level */
 function Trace({ pts, level, w = 0.045, y = TOP + 0.03 }: { pts: Pt[]; level: Level | null; w?: number; y?: number }) {
@@ -23,17 +23,50 @@ function Trace({ pts, level, w = 0.045, y = TOP + 0.03 }: { pts: Pt[]; level: Le
   )
 }
 
-const OUTLINE: Pt[] = (() => {
+const outlines = new Map<number, Pt[]>()
+function outline(HALF_W: number): Pt[] {
+  const hit = outlines.get(HALF_W)
+  if (hit) return hit
   const h = BODY_EDGE - 0.05
   const notch = Array.from({ length: 13 }, (_, i) => {
     const a = -Math.PI / 2 + (i / 12) * Math.PI
     return [-HALF_W + Math.cos(a) * 0.28, Math.sin(a) * 0.28] as Pt
   })
-  return [[-HALF_W, -h], ...notch, [-HALF_W, h], [HALF_W, h], [HALF_W, -h], [-HALF_W, -h]]
-})()
+  const o: Pt[] = [[-HALF_W, -h], ...notch, [-HALF_W, h], [HALF_W, h], [HALF_W, -h], [-HALF_W, -h]]
+  outlines.set(HALF_W, o)
+  return o
+}
+
+/** decoder face: pin names and a small digit showing what it is sending */
+function DecoderFace({ comp, def, text, R }: { comp: Comp; def: ICDef; text: (x: number, y: number) => [number, number, number]; R: [number, number, number] }) {
+  const gateOut = useStore((s) => s.sim?.gateOut)
+  const d = def.decoder!
+  return (
+    <group>
+      {Array.from({ length: def.pinCount }, (_, i) => {
+        const info = pinInfo(def, i + 1)
+        if (info.role === 'vcc' || info.role === 'gnd') return null
+        const [x, y] = pinXY(def, i + 1)
+        return <Label key={i} size={0.14} color={info.role === 'out' ? '#ffd98a' : '#dfe9f5'} position={text(x, Math.sign(y) * 0.86)} rotation={R}>{info.label}</Label>
+      })}
+      {SEGMENTS.map((seg, i) => {
+        const o = gateOut?.[`${comp.id}:${i}`]
+        const on = o === undefined ? null : d.activeLow ? o === 0 : o === 1
+        const b = SEG_BARS[seg]
+        return (
+          <mesh key={seg} position={text(1.9 + b.x * 0.5, -b.y * 0.4)} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+            <planeGeometry args={[b.w * 0.5, b.h * 0.42]} />
+            <meshBasicMaterial color={on ? '#ff5040' : on === false ? '#3a2424' : '#59606b'} toneMapped={!on} />
+          </mesh>
+        )
+      })}
+    </group>
+  )
+}
 
 function Internals({ comp }: { comp: Comp }) {
   const def = ICS[comp.props.part!]
+  const HALF_W = icHalfLength(def)
   const pins = useStore((s) => s.sim?.comps[comp.id]?.pins)
   const powered = useStore((s) => s.sim?.comps[comp.id]?.powered)
   const gateOut = useStore((s) => s.sim?.gateOut)
@@ -49,13 +82,14 @@ function Internals({ comp }: { comp: Comp }) {
         <meshStandardMaterial color="#0b1a2c" transparent opacity={0.9} roughness={0.5} />
       </mesh>
       <Line
-        points={OUTLINE.map(([x, y]) => [x, TOP + 0.02, -y] as [number, number, number])} color="#7fb2e8"
+        points={outline(HALF_W).map(([x, y]) => [x, TOP + 0.02, -y] as [number, number, number])} color="#7fb2e8"
         lineWidth={0.04} worldUnits dashed dashSize={0.18} gapSize={0.11} raycast={() => null}
       />
-      <mesh position={text(-3.35, -0.72)} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+      <mesh position={text(-HALF_W + 0.27, -0.72)} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
         <circleGeometry args={[0.1, 20]} /><meshBasicMaterial color="#7fb2e8" />
       </mesh>
-      <Label size={0.2} color="#9fc6f2" position={text(0.1, 0)} rotation={R}>{`${def.part} ${def.gateType}`}</Label>
+      <Label size={0.2} color="#9fc6f2" position={text(def.decoder ? -0.6 : 0.1, 0)} rotation={R}>{def.decoder ? `${def.part} BCD-7SEG` : `${def.part} ${def.gateType}`}</Label>
+      {def.decoder && <DecoderFace comp={comp} def={def} text={text} R={R} />}
       {routedGates(def).map((g, i) => {
         // the gate's own computed output, which can differ from its net under contention
         const o = pins ? (gateOut?.[`${comp.id}:${i}`] ?? 'Z') : null
@@ -95,6 +129,7 @@ function Internals({ comp }: { comp: Comp }) {
 
 function Package({ comp }: { comp: Comp }) {
   const def = ICS[comp.props.part!]
+  const HALF_W = icHalfLength(def)
   const R: [number, number, number] = [-Math.PI / 2, 0, comp.rot === 2 ? Math.PI : 0]
   return (
     <group>
@@ -106,11 +141,11 @@ function Package({ comp }: { comp: Comp }) {
         <cylinderGeometry args={[0.32, 0.32, 0.08, 24, 1, false, 0, Math.PI]} />
         <meshStandardMaterial color="#08090a" roughness={0.9} />
       </mesh>
-      <mesh position={[-3.1, 1.152, 0.85]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+      <mesh position={[-HALF_W + 0.52, 1.152, 0.85]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
         <circleGeometry args={[0.16, 20]} /><meshStandardMaterial color="#55585f" />
       </mesh>
       <Label size={0.75} color="#d9dce2" position={[0.1, 1.16, -0.12]} rotation={R}>{def.part}</Label>
-      <Label size={0.28} color="#8e939c" position={[0.1, 1.16, 0.62]} rotation={R}>{def.name}</Label>
+      <Label size={0.28} color="#8e939c" position={[0.1, 1.16, 0.62]} rotation={R}>{def.decoder ? 'BCD to 7-segment' : def.name}</Label>
     </group>
   )
 }

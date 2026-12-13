@@ -8,6 +8,7 @@
  */
 import { HOLE_BY_ID } from '../data/breadboard'
 import { TYPES, pinsOf, rotate } from '../data/components'
+import { ICS, icHalfLength } from '../data/ics'
 import type { Circuit, Comp, Wire } from '../data/types'
 
 export const STEP = 0.25
@@ -26,7 +27,8 @@ export function obstacles(c: Comp): Rect[] {
   // [centre x, centre z, width, depth] in the part's own frame
   const boxes: [number, number, number, number][] = (() => {
     switch (c.type) {
-      case 'ic': return [[0, 0, 7.24, 3.4]]
+      case 'ic': return [[0, 0, icHalfLength(ICS[c.props.part!]) * 2, 3.4]]
+      case 'seg7': return [[0, 0, 4.9, 7.4]]
       case 'resistor': return [[span / 2, 0, span + 0.2, 0.76]]
       case 'led': return [[span / 2, 0, 1.24, 1.24], [span / 2, 0, span + 0.2, 0.3]]
       case 'toggle': return [[0, 0, 2.9, 1.36]]

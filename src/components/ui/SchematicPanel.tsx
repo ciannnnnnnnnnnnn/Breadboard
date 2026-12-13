@@ -5,6 +5,8 @@ import type { Level } from '../../data/types'
 import { fmtMA } from '../../simulation/simulate'
 import { useStore } from '../../store/useStore'
 import { PROBLEM_COLOR, useDiagnosis } from '../../store/problems'
+import { SEGMENTS, SEG_BARS, readDigit } from '../../data/sevenSeg'
+import { pinInfo, ICS } from '../../data/ics'
 import { svgLevel } from './ICDiagram'
 import { GATE_SCALE, layoutSchematic, type Elem } from './schematicLayout'
 
@@ -90,6 +92,36 @@ function Symbol({ e, lv }: { e: Elem; lv: (strip: string) => Level | null }) {
           <path d="M0 13H12" {...wireProps(n(0))} /><path d="M32 13H46" {...wireProps(n(1))} />
           <path d="M12 3V23L32 13Z" fill={i > 5e-5 ? c : '#101a28'} stroke={c} strokeWidth={1.6} style={i > 5e-5 ? { filter: `drop-shadow(0 0 6px ${c})` } : undefined} />
           <path d="M32 3V23M30 -1l5 -5M36 3l5 -5" stroke={c} strokeWidth={1.6} fill="none" />
+        </>
+      )
+    }
+    case 'decoder': {
+      const def = ICS[e.comp.props.part!]
+      return (
+        <>
+          <rect x={6} y={0} width={58} height={e.h} rx={3} fill="#101a28" stroke={ink} strokeWidth={1.4} />
+          <text x={35} y={e.h / 2 + 3} fontSize={8} fill={ink} textAnchor="middle">{def.part}</text>
+          {e.ports.map((p, i) => (
+            <g key={p.pin}>
+              <path d={p.side === 'l' ? `M0 ${p.dy}H6` : `M64 ${p.dy}H70`} {...wireProps(n(i))} />
+              <text x={p.side === 'l' ? 9 : 61} y={p.dy + 3} fontSize={7} fill="#cbd5e1" textAnchor={p.side === 'l' ? 'start' : 'end'}>{pinInfo(def, Number(p.pin)).label}</text>
+            </g>
+          ))}
+        </>
+      )
+    }
+    case 'seg7': {
+      const segs = sim?.comps[e.comp.id]?.segments ?? {}
+      const lit = Object.entries(segs).filter(([, i]) => i > 1e-4).map(([k]) => k)
+      const c = LED_COLORS[e.comp.props.color ?? 'red'].hex
+      return (
+        <>
+          <rect x={8} y={0} width={38} height={e.h} rx={3} fill="#121214" stroke={ink} strokeWidth={1.2} />
+          {e.ports.map((p, i) => <path key={p.pin} d={p.side === 'l' ? `M0 ${p.dy}H8` : `M46 ${p.dy}H54`} {...wireProps(n(i))} />)}
+          <g transform={`translate(27 ${e.h / 2}) scale(13 18)`}>
+            {SEGMENTS.map((s) => { const b = SEG_BARS[s]; return <rect key={s} x={b.x - b.w / 2} y={b.y - b.h / 2} width={b.w} height={b.h} fill={lit.includes(s) ? c : '#2a2f38'} style={lit.includes(s) ? { filter: `drop-shadow(0 0 0.1px ${c})` } : undefined} /> })}
+          </g>
+          <title>{`shows ${readDigit(lit).trim() || 'nothing'}`}</title>
         </>
       )
     }

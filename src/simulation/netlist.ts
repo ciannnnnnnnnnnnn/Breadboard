@@ -23,7 +23,7 @@ export function buildNetlist(c: Circuit, switchesOpen = false): Netlist {
     for (const p of pinsOf(comp)) { rec[p.name] = p; uf.add(p.strip) }
     pins.set(comp.id, rec)
     // with props reset, a button keeps only its permanent leg ties
-    const closed = !switchesOpen ? contacts(comp) : comp.type === 'button' ? contacts({ ...comp, props: {} }) : []
+    const closed = !switchesOpen ? contacts(comp) : comp.type === 'button' ? contacts({ ...comp, props: {} }) : comp.type === 'seg7' ? contacts(comp) : []
     for (const [a, b] of closed) edges.push({ id: comp.id, a: rec[a].strip, b: rec[b].strip, kind: 'contact' })
   }
   for (const w of c.wires) edges.push({ id: w.id, a: stripOfEnd(w.from), b: stripOfEnd(w.to), kind: 'wire' })

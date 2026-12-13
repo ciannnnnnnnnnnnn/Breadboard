@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { HOLE_BY_ID, describeStrip } from '../../data/breadboard'
 import { compTitle, pinDescription } from '../../data/components'
-import { ICS } from '../../data/ics'
+import { ICS, unitsOf } from '../../data/ics'
 import type { Level } from '../../data/types'
 import { fmtMA, fmtV } from '../../simulation/simulate'
 import { getRoutes } from '../../routing/router'
@@ -49,7 +49,7 @@ export function Tooltip() {
       } else if (c && c.type === 'ic') {
         title = compTitle(c)
         const def = ICS[c.props.part!]
-        body = <ICDiagram def={def} pins={sim?.comps[c.id]?.pins} gateOut={sim ? def.gates.map((_, i) => sim.gateOut[`${c.id}:${i}`]) : undefined} className="mt-1 w-72" />
+        body = <ICDiagram def={def} pins={sim?.comps[c.id]?.pins} gateOut={sim ? unitsOf(def).map((_, i) => sim.gateOut[`${c.id}:${i}`]) : undefined} className="mt-1 w-72" />
       } else if (c) {
         title = compTitle(c)
         const i = sim?.comps[c.id]?.current
